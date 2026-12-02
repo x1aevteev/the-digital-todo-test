@@ -67,6 +67,10 @@ test('browser lifecycle and responsive layout', { timeout: 30000 }, async (t) =>
   await assertLayout(320, 680);
   await remove.click();
   await checkbox.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Отменить' }).click();
+  await waitForStatus(true);
+  await remove.click();
+  await checkbox.waitFor({ state: 'detached' });
   const [list] = await Promise.all([
     page.waitForResponse((response) => response.url().endsWith('/api/tasks')),
     page.reload(),
@@ -129,12 +133,18 @@ test('projects, search and hashtag filters work together', { timeout: 20000 }, a
   await page.getByRole('searchbox').fill('#qa');
   await page.getByRole('link', { name: 'Подготовить макет' }).waitFor({ state: 'detached' });
   await page.getByRole('link', { name: 'Написать тесты' }).click();
+  await page.getByLabel('Название задачи', { exact: true }).fill('Добавить тесты');
   await page.getByLabel('Проект', { exact: true }).selectOption('');
   await page.getByLabel('Хештеги', { exact: true }).fill('#проверка');
   await page.getByRole('button', { name: 'Сохранить' }).click();
   await page.getByText('Хештеги: #проверка', { exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Добавить тесты', exact: true }).waitFor();
+  await page.getByText('Название: «Написать тесты» → «Добавить тесты»', { exact: true }).waitFor();
   await page.getByRole('link', { name: 'Назад к задачам' }).click();
+  assert.equal(await page.getByRole('searchbox').inputValue(), '#qa');
+  await page.getByRole('button', { name: 'Редизайн сайта', pressed: true }).waitFor();
   await page.getByRole('button', { name: 'Без проекта' }).click();
-  await page.getByRole('link', { name: 'Написать тесты' }).waitFor();
+  await page.getByRole('searchbox').fill('');
+  await page.getByRole('link', { name: 'Добавить тесты' }).waitFor();
   await page.getByRole('link', { name: 'Подготовить макет' }).waitFor({ state: 'detached' });
 });
