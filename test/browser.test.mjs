@@ -33,6 +33,20 @@ test('browser lifecycle and responsive layout', { timeout: 30000 }, async (t) =>
   await field.fill(title);
   await field.press('Enter');
   await waitForStatus(false);
+  await page.getByRole('combobox', { name: `Приоритет: ${title}` }).selectOption('high');
+  await page.locator('select.priority-high').waitFor();
+  for (const view of ['Список', 'Карточки', 'Канбан']) {
+    await page.getByRole('button', { name: view }).click();
+    await page.getByRole('link', { name: title, exact: true }).click();
+    await page.getByRole('heading', { name: title, exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'История задачи' }).waitFor();
+    await page.getByRole('link', { name: 'Назад к задачам' }).click();
+    assert.equal(await page.getByRole('button', { name: view }).getAttribute('aria-pressed'), 'true');
+  }
+  await page.getByRole('button', { name: `Переместить: ${title}` }).dragTo(page.getByRole('region', { name: 'В работе' }));
+  await page.getByRole('region', { name: 'В работе' }).getByRole('checkbox', { name: title }).waitFor();
+  await page.getByText('История задач', { exact: true }).click();
+  await page.getByText('К выполнению → В работе', { exact: true }).waitFor();
   await checkbox.click();
   await waitForStatus(true);
   await checkbox.click();

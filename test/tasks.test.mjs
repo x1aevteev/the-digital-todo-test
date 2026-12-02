@@ -34,9 +34,31 @@ test('task lifecycle and SQLite persistence across server restarts', { timeout: 
   await first.stop();
 
   const afterRestart = api(await start());
-  assert.deepEqual(await afterRestart('GET', '', 200), [{ ...task, completed: true }]);
+  assert.deepEqual(await afterRestart('GET', '', 200), [{ ...task, completed: true, status: 'done' }]);
   await afterRestart('DELETE', path, 204);
   assert.deepEqual(await afterRestart('GET', '', 200), []);
+});
+
+test('board status, priority and history survive restart and deletion', async (t) => {
+  const start = await serverFixture(t);
+  const first = await start();
+  const request = api(first);
+  const task = await request('POST', '', 201, { title: 'Важная задача', priority: 'high' });
+  const path = `/${task.id}`;
+  await request('PATCH', path, 400, { status: 'archived' });
+  await request('PATCH', path, 400, { priority: 'urgent' });
+  const updated = await request('PATCH', path, 200, { status: 'doing', priority: 'low' });
+  assert.equal(updated.completed, false);
+  await first.stop();
+  const restarted = api(await start());
+  assert.deepEqual(await restarted('GET', '', 200), [updated]);
+  await restarted('DELETE', path, 204);
+  const events = await restarted('GET', '/history', 200);
+  assert.equal(events[0].kind, 'deleted');
+  assert.equal(events.at(-1).kind, 'created');
+  assert.ok(events.every(event => event.title === task.title));
+  assert.ok(events.some(event => event.kind === 'status' && event.value === 'doing'));
+  assert.ok(events.some(event => event.kind === 'priority' && event.previous === 'high' && event.value === 'low'));
 });
 
 test('rejects invalid input and reports missing tasks', { timeout: 15000 }, async (t) => {
