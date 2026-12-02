@@ -9,7 +9,8 @@
     "dev:api": "node --watch server/index.ts",
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.ts",
-    "test": "node --test test/tasks.test.mjs"
+    "test": "node --test test/tasks.test.mjs",
+    "test:browser": "node --test test/browser.test.mjs"
   },
   "dependencies": {
     "express": "5.2.1",
