@@ -10,23 +10,29 @@ type Task = { id: number; title: string; completed: boolean; status: Status; pri
   projectId: number | null; tags: string[] };
 type History = {
   id: number; title: string; at: string;
-} & ({ kind: 'created' | 'deleted' } |
+} & ({ kind: 'created' | 'deleted' | 'restored' } |
   { kind: 'status'; previous: Status; value: Status } |
   { kind: 'priority'; previous: Priority; value: Priority } |
   { kind: 'project'; previous: string | null; value: string | null } |
-  { kind: 'tags'; previous: string; value: string });
+  { kind: 'tags' | 'title'; previous: string; value: string });
 type Phase = 'loading' | 'ready' | 'error';
 const views = { list: 'Список', cards: 'Карточки', board: 'Канбан' };
 type View = keyof typeof views;
 const order = Object.keys(statuses) as Status[];
-const queryView = new URLSearchParams(location.search).get('view');
+const params = new URLSearchParams(location.search);
+const queryView = params.get('view');
 const initialView: View = queryView === 'list' || queryView === 'cards' ? queryView : 'board';
+const projectParam = params.get('project');
+const initialProject: ProjectFilter = projectParam === 'none' ? 'none' :
+  projectParam && /^[1-9]\d*$/.test(projectParam) && Number.isSafeInteger(Number(projectParam)) ? Number(projectParam) : 'all';
 const taskId = Number(/^\/tasks\/([1-9]\d*)\/?$/.exec(location.pathname)?.[1]) || null;
 
 function describe(event: History) {
   switch (event.kind) {
     case 'created': return 'Задача создана';
     case 'deleted': return 'Задача удалена';
+    case 'restored': return 'Задача восстановлена';
+    case 'title': return `Название: «${event.previous}» → «${event.value}»`;
     case 'status': return `${statuses[event.previous]} → ${statuses[event.value]}`;
     case 'priority': return `Приоритет: ${priorities[event.previous]} → ${priorities[event.value]}`;
     case 'project': return `Проект: ${event.previous ?? 'Без проекта'} → ${event.value ?? 'Без проекта'}`;
@@ -49,12 +55,12 @@ async function request<T>(path = '', method = 'GET', body?: object): Promise<T> 
 export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [project, setProject] = useState<ProjectFilter>('all');
+  const [project, setProject] = useState<ProjectFilter>(initialProject);
   const [projectName, setProjectName] = useState('');
   const [projectError, setProjectError] = useState('');
   const [projectPending, setProjectPending] = useState(false);
-  const [search, setSearch] = useState('');
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [search, setSearch] = useState(params.get('q') ?? '');
+  const [tagFilter, setTagFilter] = useState<string | null>(params.get('tag'));
   const [newTags, setNewTags] = useState('');
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<Priority>('normal');
@@ -68,6 +74,13 @@ export function App() {
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<number[]>([]);
+  const [deleted, setDeleted] = useState<Task | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const filters = new URLSearchParams({ view });
+  if (project !== 'all') filters.set('project', String(project));
+  if (search) filters.set('q', search);
+  if (tagFilter) filters.set('tag', tagFilter);
+  const boardUrl = '/?' + filters.toString();
 
   async function load() {
     setPhase('loading');
@@ -79,6 +92,9 @@ export function App() {
     } catch { setPhase('error'); }
   }
   useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    if (!taskId) window.history.replaceState(null, '', boardUrl);
+  }, [boardUrl]);
   useEffect(() => {
     if (!historyOpen && !taskId) return;
     let active = true;
@@ -107,7 +123,7 @@ export function App() {
     finally { setAdding(false); }
   }
 
-  async function change(task: Task, patch: { status?: Status; priority?: Priority; projectId?: number | null; tags?: string[] } | null) {
+  async function change(task: Task, patch: { title?: string; status?: Status; priority?: Priority; projectId?: number | null; tags?: string[] } | null) {
     if (busy.includes(task.id)) return;
     setError('');
     setBusy(current => [...current, task.id]);
@@ -115,6 +131,7 @@ export function App() {
       if (!patch) {
         await request<void>('/' + task.id, 'DELETE');
         setTasks(current => current.filter(item => item.id !== task.id));
+        setDeleted(task);
       } else {
         const updated = await request<Task>('/' + task.id, 'PATCH', patch);
         setTasks(current => current.map(item => item.id === task.id ? updated : item));
@@ -123,6 +140,25 @@ export function App() {
       setError(error instanceof Error ? error.message : 'Не удалось обновить задачу.');
     } finally { setBusy(current => current.filter(id => id !== task.id)); }
   }
+
+  async function undo() {
+    if (!deleted || restoring) return;
+    setError('');
+    setRestoring(true);
+    try {
+      const task = await request<Task>('/' + deleted.id + '/restore', 'POST');
+      setTasks(current => [...current.filter(item => item.id !== task.id), task].sort((a, b) => b.id - a.id));
+      setDeleted(current => current?.id === task.id ? null : current);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Не удалось восстановить задачу.');
+    } finally { setRestoring(false); }
+  }
+
+  const undoNotice = deleted && <div className="undo-notice">
+    <span role="status">Задача «{deleted.title}» удалена</span>
+    <button type="button" className="retry" disabled={restoring} onClick={() => void undo()}>Отменить</button>
+    <button type="button" className="dismiss" aria-label="Закрыть уведомление" onClick={() => setDeleted(null)}>×</button>
+  </div>;
 
   function splitTags(value: string) { return value.split(/[\s,]+/u).filter(Boolean); }
 
@@ -154,7 +190,7 @@ export function App() {
     return document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-column]')?.dataset.column as Status | undefined;
   }
 
-  const taskLink = (task: Task) => '/tasks/' + task.id + '?view=' + view;
+  const taskLink = (task: Task) => '/tasks/' + task.id + '?' + filters.toString();
   const projectTasks = tasks.filter(task => project === 'all' ||
     (project === 'none' ? task.projectId === null : task.projectId === project));
   const tags = [...new Set(projectTasks.flatMap(task => task.tags))].sort();
@@ -247,21 +283,25 @@ export function App() {
   if (taskId) {
     const task = tasks.find(item => item.id === taskId);
     return <main className="task-page">
-      <a className="back" href={'/?view=' + view}>← Назад к задачам</a>
+      <a className="back" href={boardUrl}>← Назад к задачам</a>
+      {error && <p className="error" role="alert">{error}</p>}
       {phase === 'loading' ? <p role="status">Загружаем задачу…</p>
         : phase === 'error' ? <button className="retry" onClick={load}>Повторить загрузку</button>
-        : !task ? <h1>Задача не найдена</h1>
+        : !task ? <h1>{deleted ? 'Задача удалена' : 'Задача не найдена'}</h1>
         : <><h1>{task.title}</h1>
           <section className="card">
-            {error && <p className="error" role="alert">{error}</p>}
             <ul>{renderTask(task, false, true)}</ul>
-            <form className="detail-editor" key={task.id + ':' + JSON.stringify([task.tags, task.projectId])}
+            <form className="detail-editor" key={task.id + ':' + JSON.stringify([task.title, task.tags, task.projectId])}
               onSubmit={event => {
                 event.preventDefault();
                 const values = new FormData(event.currentTarget);
                 const id = values.get('project');
-                void change(task, { projectId: id ? Number(id) : null, tags: splitTags(String(values.get('tags') ?? '')) });
+                void change(task, { title: String(values.get('title') ?? ''), projectId: id ? Number(id) : null,
+                  tags: splitTags(String(values.get('tags') ?? '')) });
               }}>
+              <label>Название задачи
+                <input type="text" name="title" defaultValue={task.title} maxLength={200} required />
+              </label>
               <div>
                 <label htmlFor="detail-project">Проект</label>
                 <select id="detail-project" name="project" defaultValue={task.projectId ?? ''}>
@@ -277,6 +317,7 @@ export function App() {
             </form>
           </section></>}
       <section className="card history"><h2>История задачи</h2>{renderHistory()}</section>
+      {undoNotice}
     </main>;
   }
 
@@ -340,10 +381,7 @@ export function App() {
         </div>}
         <div className="view-switch" role="group" aria-label="Вид задач">
           {(Object.keys(views) as View[]).map(option => <button key={option} type="button"
-            aria-pressed={option === view} onClick={() => {
-              setView(option);
-              window.history.replaceState(null, '', '/?view=' + option);
-            }}>{views[option]}</button>)}
+            aria-pressed={option === view} onClick={() => setView(option)}>{views[option]}</button>)}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         {phase === 'loading' && <p className="panel" role="status">Загружаем задачи…</p>}
@@ -388,6 +426,7 @@ export function App() {
         <summary>История задач</summary>
         {historyOpen && renderHistory()}
       </details>
+      {undoNotice}
     </main>
     </div>
   );

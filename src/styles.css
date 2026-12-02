@@ -82,6 +82,10 @@ li input { flex: 0 0 auto; width: 19px; height: 19px; margin: 0; accent-color: #
 .task-page h1 { font-size: clamp(2rem, 6vw, 3.25rem); overflow-wrap: anywhere; margin-bottom: 24px; }
 .task-page h2 { margin-bottom: 12px; }
 .back { color: #285a43; font-weight: 650; }
+.undo-notice { position: fixed; z-index: 2; bottom: 16px; right: 16px; max-width: min(460px, calc(100vw - 32px)); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; background: #e0eadf; color: #202a24; border: 1px solid #b6bdb3; border-radius: 12px; box-shadow: 0 8px 28px #202a2420; }
+.undo-notice span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.undo-notice .retry { margin: 0; }
+.dismiss { border: 0; width: 44px; background: transparent; color: #285a43; font-size: 1.25rem; }
 .workspace { display: grid; grid-template-columns: minmax(185px, 220px) minmax(0, 1fr); gap: 20px; max-width: 1330px; margin: auto; padding: 28px 16px 48px; align-items: start; }
 .workspace > main { width: 100%; max-width: none; padding: 0; min-width: 0; }
 .sidebar { position: sticky; top: 20px; padding: 16px; }
