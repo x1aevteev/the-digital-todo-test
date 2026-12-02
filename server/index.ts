@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { configureDemoAuth } from './demo-auth.ts';
 
 const dbPath = resolve(process.env.DB_PATH ?? 'data/tasks.sqlite');
 mkdirSync(dirname(dbPath), { recursive: true });
@@ -131,9 +132,10 @@ const isProject = (value: unknown): value is number | null => value === null ||
 
 const app = express();
 app.disable('x-powered-by');
+configureDemoAuth(app);
 app.use('/api', express.json({ limit: '8kb' }));
 app.use('/api', (_req, res, next) => {
-  res.set('Cache-Control', 'no-store');
+  if (!res.hasHeader('Cache-Control')) res.set('Cache-Control', 'no-store');
   next();
 });
 app.get('/api/projects', (_req, res) => res.json(allProjects.all()));
@@ -213,8 +215,10 @@ app.post('/api/tasks/:id/restore', (req, res) => {
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Маршрут не найден.' });
 });
-app.use(express.static(resolve('dist')));
-app.get(/^\/tasks\/[1-9]\d*\/?$/, (_req, res) => res.sendFile(resolve('dist/index.html')));
+app.use(express.static(resolve('dist'), { cacheControl: !process.env.TODO_DEMO_AUTH_FILE }));
+app.get(/^\/tasks\/[1-9]\d*\/?$/, (_req, res) => res.sendFile(resolve('dist/index.html'), {
+  cacheControl: !process.env.TODO_DEMO_AUTH_FILE,
+}));
 const onError: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) { next(error); return; }
   if (error.status === 400 || error.status === 413) {
