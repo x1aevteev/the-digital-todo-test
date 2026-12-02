@@ -1,0 +1,28 @@
+{
+  "name": "the-digital-todo-test",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "dev:api": "node --watch server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.ts",
+    "test": "node --test test/tasks.test.mjs"
+  },
+  "dependencies": {
+    "express": "5.2.1",
+    "react": "19.2.5",
+    "react-dom": "19.2.5"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.13.6",
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "playwright": "1.60.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.7"
+  }
+}
