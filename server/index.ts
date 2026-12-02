@@ -79,7 +79,13 @@ const onError: ErrorRequestHandler = (error, _req, res, next) => {
 app.use(onError);
 
 const host = process.env.HOST ?? '127.0.0.1';
-const server = app.listen(Number(process.env.PORT ?? 3001), host, () => {
+const server = app.listen(Number(process.env.PORT ?? 3001), host, (error?: Error) => {
+  if (error) {
+    console.error(error);
+    db.close();
+    process.exitCode = 1;
+    return;
+  }
   const address = server.address();
   if (address && typeof address === 'object') console.log(`Listening on http://${host}:${address.port}`);
 });
