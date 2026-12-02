@@ -26,6 +26,9 @@ try {
   if (!columns.some(column => column.name === 'tags')) {
     db.exec("ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
   }
+  if (!columns.some(column => column.name === 'deleted_at')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN deleted_at TEXT');
+  }
   if (!columns.some(column => column.name === 'status')) {
     db.exec(`ALTER TABLE tasks ADD COLUMN status TEXT NOT NULL DEFAULT 'todo'
       CHECK (status IN ('todo', 'doing', 'done'));
@@ -73,13 +76,23 @@ try {
       INSERT INTO task_history(task_id, title, kind, previous, value)
       VALUES (NEW.id, NEW.title, 'tags', OLD.tags, NEW.tags);
     END;
+    CREATE TRIGGER IF NOT EXISTS task_renamed AFTER UPDATE ON tasks
+      WHEN OLD.title <> NEW.title BEGIN
+      INSERT INTO task_history(task_id, title, kind, previous, value)
+      VALUES (NEW.id, NEW.title, 'title', OLD.title, NEW.title);
+    END;
+    CREATE TRIGGER IF NOT EXISTS task_visibility_changed AFTER UPDATE ON tasks
+      WHEN OLD.deleted_at IS NOT NEW.deleted_at BEGIN
+      INSERT INTO task_history(task_id, title, kind)
+      VALUES (NEW.id, NEW.title, CASE WHEN NEW.deleted_at IS NULL THEN 'restored' ELSE 'deleted' END);
+    END;
     COMMIT;
   `);
 } catch (error) {
   db.exec('ROLLBACK');
   throw error;
 }
-const list = db.prepare('SELECT * FROM tasks ORDER BY id DESC');
+const list = db.prepare('SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY id DESC');
 const history = db.prepare('SELECT id, title, kind, previous, value, at FROM task_history ORDER BY id DESC LIMIT 100');
 const historyForTask = db.prepare('SELECT id, title, kind, previous, value, at FROM task_history WHERE task_id = ? ORDER BY id DESC');
 const allProjects = db.prepare('SELECT id, name FROM projects ORDER BY id');
@@ -87,11 +100,13 @@ const addProject = db.prepare('INSERT INTO projects (name) VALUES (?) ON CONFLIC
 const findProject = db.prepare('SELECT id FROM projects WHERE id = ?');
 const create = db.prepare('INSERT INTO tasks (title, priority, project_id, tags) VALUES (?, ?, ?, ?) RETURNING *');
 const update = db.prepare(`UPDATE tasks SET
+  title = COALESCE(?, title),
   status = COALESCE(?, status), priority = COALESCE(?, priority),
   project_id = CASE WHEN ? THEN ? ELSE project_id END, tags = COALESCE(?, tags),
   completed = CASE WHEN ? IS NULL THEN completed WHEN ? = 'done' THEN 1 ELSE 0 END
-  WHERE id = ? RETURNING *`);
-const remove = db.prepare('DELETE FROM tasks WHERE id = ?');
+  WHERE id = ? AND deleted_at IS NULL RETURNING *`);
+const remove = db.prepare("UPDATE tasks SET deleted_at = datetime('now') WHERE id = ? AND deleted_at IS NULL");
+const restore = db.prepare('UPDATE tasks SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL RETURNING *');
 const task = (row: Record<string, unknown>) => ({
   id: Number(row.id), title: String(row.title), completed: row.completed === 1,
   status: row.status, priority: row.priority, projectId: row.project_id,
@@ -161,9 +176,11 @@ app.patch('/api/tasks/:id', (req, res) => {
     res.status(404).json({ error: 'Задача не найдена.' });
     return;
   }
-  const { completed, status, priority, projectId, tags: inputTags } = req.body ?? {};
+  const { completed, status, priority, projectId, tags: inputTags, title: inputTitle } = req.body ?? {};
+  const title = typeof inputTitle === 'string' ? inputTitle.trim() : null;
   const tags = inputTags === undefined ? undefined : normalizeTags(inputTags);
-  if ((completed === undefined && status === undefined && priority === undefined && projectId === undefined && tags === undefined) ||
+  if ((completed === undefined && status === undefined && priority === undefined && projectId === undefined && tags === undefined && inputTitle === undefined) ||
+      (inputTitle !== undefined && (!title || title.length > 200)) ||
       (completed !== undefined && typeof completed !== 'boolean') ||
       (status !== undefined && !isStatus(status)) ||
       (priority !== undefined && !isPriority(priority)) ||
@@ -173,7 +190,7 @@ app.patch('/api/tasks/:id', (req, res) => {
     return;
   }
   const nextStatus: string | null = status ?? (completed === undefined ? null : completed ? 'done' : 'todo');
-  const row = update.get(nextStatus, priority ?? null, Number(projectId !== undefined), projectId ?? null,
+  const row = update.get(title, nextStatus, priority ?? null, Number(projectId !== undefined), projectId ?? null,
     tags === undefined ? null : JSON.stringify(tags), nextStatus, nextStatus, Number(req.params.id));
   if (!row) {
     res.status(404).json({ error: 'Задача не найдена.' });
@@ -187,6 +204,11 @@ app.delete('/api/tasks/:id', (req, res) => {
     return;
   }
   res.status(204).end();
+});
+app.post('/api/tasks/:id/restore', (req, res) => {
+  const row = validId(req.params.id) ? restore.get(Number(req.params.id)) : undefined;
+  if (!row) { res.status(404).json({ error: 'Удалённая задача не найдена.' }); return; }
+  res.json(task(row));
 });
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'Маршрут не найден.' });
