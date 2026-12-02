@@ -16,6 +16,16 @@ db.exec(`
 db.exec('BEGIN IMMEDIATE');
 try {
   const columns = db.prepare('PRAGMA table_info(tasks)').all();
+  db.exec(`CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE
+  ) STRICT`);
+  if (!columns.some(column => column.name === 'project_id')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN project_id INTEGER REFERENCES projects(id)');
+  }
+  if (!columns.some(column => column.name === 'tags')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'");
+  }
   if (!columns.some(column => column.name === 'status')) {
     db.exec(`ALTER TABLE tasks ADD COLUMN status TEXT NOT NULL DEFAULT 'todo'
       CHECK (status IN ('todo', 'doing', 'done'));
@@ -51,6 +61,18 @@ try {
       INSERT INTO task_history(task_id, title, kind, previous, value)
       VALUES (NEW.id, NEW.title, 'priority', OLD.priority, NEW.priority);
     END;
+    CREATE TRIGGER IF NOT EXISTS task_project_changed AFTER UPDATE ON tasks
+      WHEN OLD.project_id IS NOT NEW.project_id BEGIN
+      INSERT INTO task_history(task_id, title, kind, previous, value)
+      VALUES (NEW.id, NEW.title, 'project',
+        (SELECT name FROM projects WHERE id = OLD.project_id),
+        (SELECT name FROM projects WHERE id = NEW.project_id));
+    END;
+    CREATE TRIGGER IF NOT EXISTS task_tags_changed AFTER UPDATE ON tasks
+      WHEN OLD.tags <> NEW.tags BEGIN
+      INSERT INTO task_history(task_id, title, kind, previous, value)
+      VALUES (NEW.id, NEW.title, 'tags', OLD.tags, NEW.tags);
+    END;
     COMMIT;
   `);
 } catch (error) {
@@ -60,19 +82,37 @@ try {
 const list = db.prepare('SELECT * FROM tasks ORDER BY id DESC');
 const history = db.prepare('SELECT id, title, kind, previous, value, at FROM task_history ORDER BY id DESC LIMIT 100');
 const historyForTask = db.prepare('SELECT id, title, kind, previous, value, at FROM task_history WHERE task_id = ? ORDER BY id DESC');
-const create = db.prepare('INSERT INTO tasks (title, priority) VALUES (?, ?) RETURNING *');
+const allProjects = db.prepare('SELECT id, name FROM projects ORDER BY id');
+const addProject = db.prepare('INSERT INTO projects (name) VALUES (?) ON CONFLICT(name) DO NOTHING RETURNING *');
+const findProject = db.prepare('SELECT id FROM projects WHERE id = ?');
+const create = db.prepare('INSERT INTO tasks (title, priority, project_id, tags) VALUES (?, ?, ?, ?) RETURNING *');
 const update = db.prepare(`UPDATE tasks SET
   status = COALESCE(?, status), priority = COALESCE(?, priority),
+  project_id = CASE WHEN ? THEN ? ELSE project_id END, tags = COALESCE(?, tags),
   completed = CASE WHEN ? IS NULL THEN completed WHEN ? = 'done' THEN 1 ELSE 0 END
   WHERE id = ? RETURNING *`);
 const remove = db.prepare('DELETE FROM tasks WHERE id = ?');
 const task = (row: Record<string, unknown>) => ({
   id: Number(row.id), title: String(row.title), completed: row.completed === 1,
-  status: row.status, priority: row.priority,
+  status: row.status, priority: row.priority, projectId: row.project_id,
+  tags: JSON.parse(String(row.tags)),
 });
 const validId = (id: string) => /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id));
 const isPriority = (v: unknown): v is string => v === 'low' || v === 'normal' || v === 'high';
 const isStatus = (v: unknown): v is string => v === 'todo' || v === 'doing' || v === 'done';
+function normalizeTags(input: unknown): string[] | null {
+  if (!Array.isArray(input) || input.length > 10) return null;
+  const tags = new Set<string>();
+  for (const raw of input) {
+    if (typeof raw !== 'string') return null;
+    const tag = raw.trim().replace(/^#/, '').normalize('NFC').toLowerCase();
+    if (!/^[\p{L}\p{M}\p{N}_-]{1,32}$/u.test(tag)) return null;
+    tags.add(tag);
+  }
+  return [...tags].sort();
+}
+const isProject = (value: unknown): value is number | null => value === null ||
+  (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && Boolean(findProject.get(value)));
 
 const app = express();
 app.disable('x-powered-by');
@@ -80,6 +120,14 @@ app.use('/api', express.json({ limit: '8kb' }));
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
+});
+app.get('/api/projects', (_req, res) => res.json(allProjects.all()));
+app.post('/api/projects', (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  if (!name || name.length > 60) { res.status(400).json({ error: 'Введите название до 60 символов.' }); return; }
+  const project = addProject.get(name);
+  if (!project) { res.status(409).json({ error: 'Проект с таким названием уже есть.' }); return; }
+  res.status(201).json(project);
 });
 app.get('/api/tasks', (_req, res) => {
   res.json(list.all().map(task));
@@ -100,24 +148,33 @@ app.post('/api/tasks', (req, res) => {
     res.status(400).json({ error: 'Некорректный приоритет.' });
     return;
   }
-  res.status(201).json(task(create.get(title, priority)!));
+  const projectId: unknown = req.body.projectId === undefined ? null : req.body.projectId;
+  const tags = normalizeTags(req.body.tags === undefined ? [] : req.body.tags);
+  if (!isProject(projectId) || !tags) {
+    res.status(400).json({ error: 'Некорректный проект или хештеги.' });
+    return;
+  }
+  res.status(201).json(task(create.get(title, priority, projectId, JSON.stringify(tags))!));
 });
 app.patch('/api/tasks/:id', (req, res) => {
   if (!validId(req.params.id)) {
     res.status(404).json({ error: 'Задача не найдена.' });
     return;
   }
-  const { completed, status, priority } = req.body ?? {};
-  if ((completed === undefined && status === undefined && priority === undefined) ||
+  const { completed, status, priority, projectId, tags: inputTags } = req.body ?? {};
+  const tags = inputTags === undefined ? undefined : normalizeTags(inputTags);
+  if ((completed === undefined && status === undefined && priority === undefined && projectId === undefined && tags === undefined) ||
       (completed !== undefined && typeof completed !== 'boolean') ||
       (status !== undefined && !isStatus(status)) ||
       (priority !== undefined && !isPriority(priority)) ||
+      (projectId !== undefined && !isProject(projectId)) || tags === null ||
       (completed !== undefined && status !== undefined && completed !== (status === 'done'))) {
-    res.status(400).json({ error: 'Некорректный статус или приоритет.' });
+    res.status(400).json({ error: 'Некорректные данные задачи.' });
     return;
   }
   const nextStatus: string | null = status ?? (completed === undefined ? null : completed ? 'done' : 'todo');
-  const row = update.get(nextStatus, priority ?? null, nextStatus, nextStatus, Number(req.params.id));
+  const row = update.get(nextStatus, priority ?? null, Number(projectId !== undefined), projectId ?? null,
+    tags === undefined ? null : JSON.stringify(tags), nextStatus, nextStatus, Number(req.params.id));
   if (!row) {
     res.status(404).json({ error: 'Задача не найдена.' });
     return;
