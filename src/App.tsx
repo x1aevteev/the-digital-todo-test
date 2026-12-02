@@ -82,6 +82,13 @@ export function App() {
   if (search) filters.set('q', search);
   if (tagFilter) filters.set('tag', tagFilter);
   const boardUrl = '/?' + filters.toString();
+  function projectUrl(id: ProjectFilter) {
+    const next = new URLSearchParams(filters);
+    if (id === 'all') next.delete('project');
+    else next.set('project', String(id));
+    next.delete('tag');
+    return '/?' + next.toString();
+  }
 
   async function load() {
     setPhase('loading');
@@ -283,9 +290,8 @@ export function App() {
       </li>)}</ul>;
   }
 
-  if (taskId) {
-    const task = tasks.find(item => item.id === taskId);
-    return <main className="task-page">
+  const task = taskId ? tasks.find(item => item.id === taskId) : undefined;
+  const taskDetails = taskId ? <div className="task-page">
       <a className="back" href={boardUrl}>← Назад к задачам</a>
       {error && <p className="error" role="alert">{error}</p>}
       {phase === 'loading' ? <p role="status">Загружаем задачу…</p>
@@ -320,9 +326,7 @@ export function App() {
             </form>
           </section></>}
       <section className="card history"><h2>История задачи</h2>{renderHistory()}</section>
-      {undoNotice}
-    </main>;
-  }
+    </div> : null;
 
   return (
     <div className="workspace">
@@ -331,13 +335,17 @@ export function App() {
           <span className="brand-mark" aria-hidden="true">✓</span>
           <span className="brand-name">План на день</span>
         </div>
-        <div className="search-bar">
+        <form className="search-bar" role="search" onSubmit={event => {
+          event.preventDefault();
+          if (taskId) window.location.assign(boardUrl);
+        }}>
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
           <label className="sr-only" htmlFor="task-search">Поиск по задачам</label>
-          <input id="task-search" type="search" placeholder="Поиск по задачам и #хештегам" value={search}
+          <input id="task-search" type="search" placeholder="Поиск задач…" value={search}
+            enterKeyHint="search"
             onChange={event => setSearch(event.target.value)} />
-        </div>
+        </form>
         <button type="button" className="sidebar-toggle" aria-controls="project-sidebar"
           aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(value => !value)}>Проекты</button>
       </header>
@@ -347,6 +355,7 @@ export function App() {
           {([['all', 'Все задачи'], ['none', 'Без проекта'], ...projects.map(item => [item.id, item.name])] as
             [ProjectFilter, string][]).map(([id, name]) =>
             <button type="button" key={id} aria-pressed={id === project} onClick={() => {
+              if (taskId) { window.location.assign(projectUrl(id)); return; }
               setProject(id); setTagFilter(null); setSidebarOpen(false);
             }}>{name}</button>)}
         </div>
@@ -360,6 +369,7 @@ export function App() {
       </aside>
       <main>
       <div className="workspace-content">
+      {taskDetails ?? <>
       <header className="hero">
         <div className="eyebrow"><span aria-hidden="true">✓</span> Личный планер</div>
         <h1>План на день</h1>
@@ -440,6 +450,7 @@ export function App() {
         <summary>История задач</summary>
         {historyOpen && renderHistory()}
       </details>
+      </>}
       {undoNotice}
       </div>
     </main>

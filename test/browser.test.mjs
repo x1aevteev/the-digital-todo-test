@@ -133,6 +133,8 @@ test('projects, search and hashtag filters work together', { timeout: 20000 }, a
   await page.getByRole('searchbox').fill('#qa');
   await page.getByRole('link', { name: 'Подготовить макет' }).waitFor({ state: 'detached' });
   await page.getByRole('link', { name: 'Написать тесты' }).click();
+  await page.getByRole('searchbox', { name: 'Поиск по задачам' }).waitFor();
+  await page.getByRole('complementary', { name: 'Проекты' }).waitFor();
   await page.getByLabel('Название задачи', { exact: true }).fill('Добавить тесты');
   await page.getByLabel('Проект', { exact: true }).selectOption('');
   await page.getByLabel('Хештеги', { exact: true }).fill('#проверка');
@@ -180,4 +182,17 @@ test('workspace keeps search pinned while content scrolls', { timeout: 20000 }, 
   await sidebar.waitFor();
   await sidebar.getByRole('button', { name: 'Все задачи', exact: true }).click();
   await sidebar.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByRole('link', { name: 'Задача 16', exact: true }).click();
+  await page.getByRole('heading', { name: 'Задача 16', exact: true }).waitFor();
+  const [logo, box, toggle] = await Promise.all([
+    page.locator('.brand-mark').boundingBox(), search.boundingBox(),
+    page.getByRole('button', { name: 'Проекты', exact: true }).boundingBox(),
+  ]);
+  assert.ok(logo && box && toggle && logo.x >= 0 && logo.x + logo.width < box.x &&
+    box.x + box.width < toggle.x && toggle.x + toggle.width <= 320);
+  await page.getByRole('button', { name: 'Проекты', exact: true }).click();
+  await sidebar.waitFor();
+  await sidebar.getByRole('button', { name: 'Без проекта', exact: true }).click();
+  await page.waitForURL(/project=none/);
 });

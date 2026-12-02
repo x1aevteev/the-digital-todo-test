@@ -78,7 +78,7 @@ li input { flex: 0 0 auto; width: 19px; height: 19px; margin: 0; accent-color: #
 .grip:active { cursor: grabbing; }
 .drop-target { outline: 2px solid #285a43; outline-offset: -2px; background: #e6eee4; }
 .dragging { opacity: .48; }
-.task-page { max-width: 740px; }
+.task-page { max-width: 740px; margin-inline: auto; }
 .task-page h1 { font-size: clamp(2rem, 6vw, 3.25rem); overflow-wrap: anywhere; margin-bottom: 24px; }
 .task-page h2 { margin-bottom: 12px; }
 .back { color: #285a43; font-weight: 650; }
@@ -126,11 +126,12 @@ li input { flex: 0 0 auto; width: 19px; height: 19px; margin: 0; accent-color: #
 @media (max-width: 900px) { .workspace .board { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 680px) {
   .workspace { grid-template-columns: minmax(0, 1fr); padding: 0 4px 4px; }
-  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; padding: 0 5px; }
+  .topbar { grid-template-columns: 30px minmax(0, 1fr) max-content; gap: 8px; padding: 0 8px; }
+  .brand { width: 30px; justify-content: center; }
   .brand-name { display: none; }
   .sidebar { display: none; }
   .sidebar.sidebar-open { display: block; position: absolute; z-index: 3; top: 56px; left: 4px; bottom: 4px; width: min(260px, calc(100vw - 20px)); background: var(--chrome); border: 1px solid var(--chrome-edge); border-radius: 12px; box-shadow: 0 6px 20px #0005; }
-  .sidebar-toggle { display: block; color: #f0f2f4; background: #25272c; border: 1px solid #535862; padding: 4px 8px; font-size: .85rem; }
+  .sidebar-toggle { display: block; color: #f0f2f4; background: #25272c; border: 1px solid #535862; padding: 4px 8px; font-size: .85rem; white-space: nowrap; }
   .workspace-content { padding: 15px; }
 }
 @media (max-width: 730px) { .board { grid-template-columns: minmax(0, 1fr); } }
