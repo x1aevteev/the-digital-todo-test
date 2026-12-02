@@ -102,3 +102,39 @@ test('browser shows loading and recovers after an API error', { timeout: 15000 }
   await page.getByText('Пока нет задач').waitFor();
   assert.equal(await page.getByRole('alert').count(), 0);
 });
+
+test('projects, search and hashtag filters work together', { timeout: 20000 }, async (t) => {
+  const start = await serverFixture(t);
+  const { origin } = await start();
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.goto(origin);
+  await page.getByLabel('Новый проект').fill('Редизайн сайта');
+  await page.getByRole('button', { name: 'Создать проект' }).click();
+  await page.getByRole('button', { name: 'Редизайн сайта', pressed: true }).waitFor();
+  const add = async (title, tags) => {
+    await page.getByLabel('Новая задача').fill(title);
+    await page.getByLabel('Хештеги', { exact: true }).fill(tags);
+    await page.getByRole('button', { name: 'Добавить' }).click();
+    await page.getByRole('link', { name: title, exact: true }).waitFor();
+  };
+  await add('Подготовить макет', '#Дизайн #релиз');
+  await add('Написать тесты', '#qa');
+  const filter = page.getByRole('group', { name: 'Фильтр по хештегам' });
+  await filter.getByRole('button', { name: '#дизайн' }).click();
+  await page.getByRole('link', { name: 'Написать тесты' }).waitFor({ state: 'detached' });
+  await filter.getByRole('button', { name: 'Все хештеги' }).click();
+  await page.getByRole('searchbox').fill('#qa');
+  await page.getByRole('link', { name: 'Подготовить макет' }).waitFor({ state: 'detached' });
+  await page.getByRole('link', { name: 'Написать тесты' }).click();
+  await page.getByLabel('Проект', { exact: true }).selectOption('');
+  await page.getByLabel('Хештеги', { exact: true }).fill('#проверка');
+  await page.getByRole('button', { name: 'Сохранить' }).click();
+  await page.getByText('Хештеги: #проверка', { exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Назад к задачам' }).click();
+  await page.getByRole('button', { name: 'Без проекта' }).click();
+  await page.getByRole('link', { name: 'Написать тесты' }).waitFor();
+  await page.getByRole('link', { name: 'Подготовить макет' }).waitFor({ state: 'detached' });
+});
