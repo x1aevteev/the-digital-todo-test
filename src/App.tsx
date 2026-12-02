@@ -262,12 +262,13 @@ export function App() {
                 const id = values.get('project');
                 void change(task, { projectId: id ? Number(id) : null, tags: splitTags(String(values.get('tags') ?? '')) });
               }}>
-              <label>Проект
-                <select name="project" defaultValue={task.projectId ?? ''}>
+              <div>
+                <label htmlFor="detail-project">Проект</label>
+                <select id="detail-project" name="project" defaultValue={task.projectId ?? ''}>
                   <option value="">Без проекта</option>
                   {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
-              </label>
+              </div>
               <label>Хештеги
                 <input type="text" name="tags" maxLength={350} defaultValue={task.tags.map(tag => '#' + tag).join(' ')}
                   placeholder="#релиз #дизайн" />
