@@ -148,3 +148,36 @@ test('projects, search and hashtag filters work together', { timeout: 20000 }, a
   await page.getByRole('link', { name: 'Добавить тесты' }).waitFor();
   await page.getByRole('link', { name: 'Подготовить макет' }).waitFor({ state: 'detached' });
 });
+
+test('workspace keeps search pinned while content scrolls', { timeout: 20000 }, async (t) => {
+  const start = await serverFixture(t);
+  const { origin } = await start();
+  for (let index = 1; index <= 16; index++) {
+    const response = await fetch(origin + '/api/tasks', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Задача ' + index }) });
+    assert.equal(response.status, 201);
+  }
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(origin);
+  await page.getByRole('link', { name: 'Задача 16', exact: true }).waitFor();
+  const search = page.getByRole('searchbox');
+  const sidebar = page.locator('#project-sidebar');
+  const main = page.getByRole('main');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    const searchBefore = await search.boundingBox();
+    const sidebarBefore = await sidebar.boundingBox();
+    const scrolled = await main.evaluate(pane => { pane.scrollTop = 500; return pane.scrollTop; });
+    assert.ok(scrolled > 0);
+    assert.deepEqual(await search.boundingBox(), searchBefore);
+    assert.deepEqual(await sidebar.boundingBox(), sidebarBefore);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+  }
+  assert.equal(await sidebar.isVisible(), false);
+  await page.getByRole('button', { name: 'Проекты', exact: true }).click();
+  await sidebar.waitFor();
+  await sidebar.getByRole('button', { name: 'Все задачи', exact: true }).click();
+  await sidebar.waitFor({ state: 'hidden' });
+});

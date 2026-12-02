@@ -76,6 +76,7 @@ export function App() {
   const [busy, setBusy] = useState<number[]>([]);
   const [deleted, setDeleted] = useState<Task | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const filters = new URLSearchParams({ view });
   if (project !== 'all') filters.set('project', String(project));
   if (search) filters.set('q', search);
@@ -226,8 +227,10 @@ export function App() {
             if (event.currentTarget.hasPointerCapture(event.pointerId)) {
               const target = columnAt(event.clientX, event.clientY);
               setDestination(target ?? null);
-              if (!target && event.clientY > window.innerHeight - 55) window.scrollBy(0, 25);
-              if (!target && event.clientY < 55) window.scrollBy(0, -25);
+              const pane = event.currentTarget.closest('main');
+              const bounds = pane?.getBoundingClientRect();
+              if (bounds && event.clientY > bounds.bottom - 55) pane?.scrollBy(0, 25);
+              if (bounds && event.clientY < bounds.top + 55) pane?.scrollBy(0, -25);
             }
           }}
           onPointerUp={event => {
@@ -323,13 +326,28 @@ export function App() {
 
   return (
     <div className="workspace">
-      <aside className="sidebar card" aria-label="Проекты">
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">✓</span>
+          <span className="brand-name">План на день</span>
+        </div>
+        <div className="search-bar">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
+          <label className="sr-only" htmlFor="task-search">Поиск по задачам</label>
+          <input id="task-search" type="search" placeholder="Поиск по задачам и #хештегам" value={search}
+            onChange={event => setSearch(event.target.value)} />
+        </div>
+        <button type="button" className="sidebar-toggle" aria-controls="project-sidebar"
+          aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(value => !value)}>Проекты</button>
+      </header>
+      <aside id="project-sidebar" className={'sidebar' + (sidebarOpen ? ' sidebar-open' : '')} aria-label="Проекты">
         <h2>Проекты</h2>
         <div className="project-list">
           {([['all', 'Все задачи'], ['none', 'Без проекта'], ...projects.map(item => [item.id, item.name])] as
             [ProjectFilter, string][]).map(([id, name]) =>
             <button type="button" key={id} aria-pressed={id === project} onClick={() => {
-              setProject(id); setTagFilter(null);
+              setProject(id); setTagFilter(null); setSidebarOpen(false);
             }}>{name}</button>)}
         </div>
         <form className="project-form" onSubmit={createProject}>
@@ -341,11 +359,7 @@ export function App() {
         </form>
       </aside>
       <main>
-      <div className="search-bar">
-        <label htmlFor="task-search">Поиск по задачам</label>
-        <input id="task-search" type="search" placeholder="Название или #хештег…" value={search}
-          onChange={event => setSearch(event.target.value)} />
-      </div>
+      <div className="workspace-content">
       <header className="hero">
         <div className="eyebrow"><span aria-hidden="true">✓</span> Личный планер</div>
         <h1>План на день</h1>
@@ -427,6 +441,7 @@ export function App() {
         {historyOpen && renderHistory()}
       </details>
       {undoNotice}
+      </div>
     </main>
     </div>
   );
