@@ -196,3 +196,43 @@ test('workspace keeps search pinned while content scrolls', { timeout: 20000 }, 
   await sidebar.getByRole('button', { name: 'Без проекта', exact: true }).click();
   await page.waitForURL(/project=none/);
 });
+
+test('task navigation preserves the document, header and browser history', { timeout: 20000 }, async (t) => {
+  const start = await serverFixture(t);
+  const { origin } = await start();
+  const response = await fetch(origin + '/api/tasks', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Проверить переход без перезагрузки' }) });
+  assert.equal(response.status, 201);
+  const task = await response.json();
+  const browser = await chromium.launch({ channel: 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(4000);
+  await page.goto(origin + '/?view=list&q=переход');
+  const link = page.getByRole('link', { name: task.title, exact: true });
+  await link.waitFor();
+  const header = await page.locator('.topbar').elementHandle();
+  const documentRequests = [];
+  const listRequests = [];
+  page.on('request', request => {
+    if (request.isNavigationRequest()) documentRequests.push(request.url());
+    if (new URL(request.url()).pathname === '/api/tasks') listRequests.push(request.url());
+  });
+  await link.click();
+  await page.getByRole('heading', { name: task.title, exact: true }).waitFor();
+  assert.equal(new URL(page.url()).pathname, '/tasks/' + task.id);
+  assert.equal(await page.evaluate(oldHeader => oldHeader === document.querySelector('.topbar'), header), true);
+  await page.goBack();
+  await link.waitFor();
+  assert.equal(await page.getByRole('searchbox').inputValue(), 'переход');
+  assert.equal(await page.getByRole('button', { name: 'Список' }).getAttribute('aria-pressed'), 'true');
+  await page.goForward();
+  await page.getByRole('heading', { name: task.title, exact: true }).waitFor();
+  await page.getByRole('link', { name: 'Назад к задачам' }).click();
+  await link.waitFor();
+  assert.deepEqual(documentRequests, []);
+  assert.deepEqual(listRequests, []);
+  await page.goto(origin + '/tasks/' + task.id + '?view=list');
+  await page.getByRole('heading', { name: task.title, exact: true }).waitFor();
+});

@@ -92,6 +92,7 @@ li input { flex: 0 0 auto; width: 19px; height: 19px; margin: 0; accent-color: #
 .brand-mark { display: grid; place-items: center; flex: 0 0 29px; height: 29px; border-radius: 8px; background: #d3eddb; color: #20523c; }
 .brand-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace > main { min-width: 0; width: 100%; max-width: none; height: 100%; margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; background: #f7f5ef; border: 1px solid var(--chrome-edge); border-radius: 15px 7px 7px 0; }
+.workspace > main:focus { outline: none; }
 .workspace-content { max-width: 1190px; margin: auto; padding: clamp(18px, 3vw, 40px); }
 .sidebar { min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 13px 10px 24px; color: #e7e9ed; }
 .sidebar h2 { font-size: .88rem; padding-left: 9px; }

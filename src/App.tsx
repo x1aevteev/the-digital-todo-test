@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 
 const statuses = { todo: 'К выполнению', doing: 'В работе', done: 'Готово' };
 const priorities = { low: 'Низкий', normal: 'Обычный', high: 'Высокий' };
@@ -19,13 +19,18 @@ type Phase = 'loading' | 'ready' | 'error';
 const views = { list: 'Список', cards: 'Карточки', board: 'Канбан' };
 type View = keyof typeof views;
 const order = Object.keys(statuses) as Status[];
-const params = new URLSearchParams(location.search);
-const queryView = params.get('view');
-const initialView: View = queryView === 'list' || queryView === 'cards' ? queryView : 'board';
-const projectParam = params.get('project');
-const initialProject: ProjectFilter = projectParam === 'none' ? 'none' :
-  projectParam && /^[1-9]\d*$/.test(projectParam) && Number.isSafeInteger(Number(projectParam)) ? Number(projectParam) : 'all';
-const taskId = Number(/^\/tasks\/([1-9]\d*)\/?$/.exec(location.pathname)?.[1]) || null;
+function readRoute(url: URL) {
+  const params = url.searchParams;
+  const queryView = params.get('view');
+  const view: View = queryView === 'list' || queryView === 'cards' ? queryView : 'board';
+  const projectParam = params.get('project');
+  const project: ProjectFilter = projectParam === 'none' ? 'none' :
+    projectParam && /^[1-9]\d*$/.test(projectParam) && Number.isSafeInteger(Number(projectParam)) ? Number(projectParam) : 'all';
+  const id = Number(/^\/tasks\/([1-9]\d*)\/?$/.exec(url.pathname)?.[1]);
+  return { view, project, search: params.get('q') ?? '', tag: params.get('tag'),
+    taskId: Number.isSafeInteger(id) && id > 0 ? id : null };
+}
+const initialRoute = readRoute(new URL(window.location.href));
 
 function describe(event: History) {
   switch (event.kind) {
@@ -55,21 +60,22 @@ async function request<T>(path = '', method = 'GET', body?: object): Promise<T> 
 export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [project, setProject] = useState<ProjectFilter>(initialProject);
+  const [project, setProject] = useState<ProjectFilter>(initialRoute.project);
   const [projectName, setProjectName] = useState('');
   const [projectError, setProjectError] = useState('');
   const [projectPending, setProjectPending] = useState(false);
-  const [search, setSearch] = useState(params.get('q') ?? '');
-  const [tagFilter, setTagFilter] = useState<string | null>(params.get('tag'));
+  const [search, setSearch] = useState(initialRoute.search);
+  const [tagFilter, setTagFilter] = useState(initialRoute.tag);
   const [newTags, setNewTags] = useState('');
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<Priority>('normal');
-  const [view, setView] = useState<View>(initialView);
+  const [view, setView] = useState<View>(initialRoute.view);
+  const [taskId, setTaskId] = useState(initialRoute.taskId);
+  const pane = useRef<HTMLElement>(null);
   const [dragging, setDragging] = useState<number | null>(null);
   const [destination, setDestination] = useState<Status | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [events, setEvents] = useState<History[] | null>(null);
-  const [historyError, setHistoryError] = useState(false);
+  const [historyResult, setHistoryResult] = useState<{ route: string; events: History[] | null } | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -82,6 +88,33 @@ export function App() {
   if (search) filters.set('q', search);
   if (tagFilter) filters.set('tag', tagFilter);
   const boardUrl = '/?' + filters.toString();
+  const historyRoute = taskId ? '/' + taskId + '/history' : '/history';
+
+  function navigate(href: string) {
+    window.history.pushState(null, '', href);
+    applyRoute(readRoute(new URL(window.location.href)));
+  }
+
+  function applyRoute(route: ReturnType<typeof readRoute>) {
+    setTaskId(route.taskId);
+    setView(route.view);
+    setProject(route.project);
+    setSearch(route.search);
+    setTagFilter(route.tag);
+    setSidebarOpen(false);
+    setError('');
+    if (pane.current) {
+      pane.current.scrollTop = 0;
+      pane.current.focus({ preventScroll: true });
+    }
+  }
+
+  function openLink(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+      event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    navigate(event.currentTarget.href);
+  }
   function projectUrl(id: ProjectFilter) {
     const next = new URLSearchParams(filters);
     if (id === 'all') next.delete('project');
@@ -99,19 +132,24 @@ export function App() {
       setPhase('ready');
     } catch { setPhase('error'); }
   }
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    void load();
+    function onRouteChange() { applyRoute(readRoute(new URL(window.location.href))); }
+    window.addEventListener('popstate', onRouteChange);
+    return () => window.removeEventListener('popstate', onRouteChange);
+  }, []);
   useEffect(() => {
     if (!taskId) window.history.replaceState(null, '', boardUrl);
-  }, [boardUrl]);
+  }, [boardUrl, taskId]);
   useEffect(() => {
     if (!historyOpen && !taskId) return;
     let active = true;
-    request<History[]>(taskId ? '/' + taskId + '/history' : '/history').then(
-      data => { if (active) { setEvents(data); setHistoryError(false); } },
-      () => { if (active) setHistoryError(true); },
+    request<History[]>(historyRoute).then(
+      data => { if (active) setHistoryResult({ route: historyRoute, events: data }); },
+      () => { if (active) setHistoryResult({ route: historyRoute, events: null }); },
     );
     return () => { active = false; };
-  }, [historyOpen, tasks]);
+  }, [historyOpen, historyRoute, taskId, tasks]);
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -250,7 +288,8 @@ export function App() {
         <input type="checkbox" aria-label={task.title} checked={task.completed} disabled={pending}
           onChange={() => void change(task, { status: task.completed ? 'todo' : 'done' })} />
         {detail ? <span className="detail-state">{task.completed ? 'Выполнена' : 'Не выполнена'}</span>
-          : <a className={task.completed ? 'task-title done' : 'task-title'} draggable={false} href={taskLink(task)}>{task.title}</a>}
+          : <a className={task.completed ? 'task-title done' : 'task-title'} draggable={false}
+            href={taskLink(task)} onClick={openLink}>{task.title}</a>}
         <button type="button" className="delete" aria-label={'Удалить: ' + task.title}
           disabled={pending} onClick={() => void change(task, null)}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
@@ -279,8 +318,9 @@ export function App() {
   }
 
   function renderHistory() {
-    return historyError ? <p role="alert">Не удалось загрузить историю.</p>
-      : events === null ? <p role="status">Загружаем историю…</p>
+    const events = historyResult?.route === historyRoute ? historyResult.events : undefined;
+    return events === null ? <p role="alert">Не удалось загрузить историю.</p>
+      : events === undefined ? <p role="status">Загружаем историю…</p>
       : events.length === 0 ? <p>Пока нет событий.</p>
       : <ul>{events.map(event => <li key={event.id}>
         <div>{!taskId && <strong>{event.title}</strong>}<p>{describe(event)}</p></div>
@@ -292,7 +332,7 @@ export function App() {
 
   const task = taskId ? tasks.find(item => item.id === taskId) : undefined;
   const taskDetails = taskId ? <div className="task-page">
-      <a className="back" href={boardUrl}>← Назад к задачам</a>
+      <a className="back" href={boardUrl} onClick={openLink}>← Назад к задачам</a>
       {error && <p className="error" role="alert">{error}</p>}
       {phase === 'loading' ? <p role="status">Загружаем задачу…</p>
         : phase === 'error' ? <button className="retry" onClick={load}>Повторить загрузку</button>
@@ -337,7 +377,7 @@ export function App() {
         </div>
         <form className="search-bar" role="search" onSubmit={event => {
           event.preventDefault();
-          if (taskId) window.location.assign(boardUrl);
+          if (taskId) navigate(boardUrl);
         }}>
           <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
@@ -355,7 +395,7 @@ export function App() {
           {([['all', 'Все задачи'], ['none', 'Без проекта'], ...projects.map(item => [item.id, item.name])] as
             [ProjectFilter, string][]).map(([id, name]) =>
             <button type="button" key={id} aria-pressed={id === project} onClick={() => {
-              if (taskId) { window.location.assign(projectUrl(id)); return; }
+              if (taskId) { navigate(projectUrl(id)); return; }
               setProject(id); setTagFilter(null); setSidebarOpen(false);
             }}>{name}</button>)}
         </div>
@@ -367,7 +407,7 @@ export function App() {
           {projectError && <p className="error" role="alert">{projectError}</p>}
         </form>
       </aside>
-      <main>
+      <main ref={pane} tabIndex={-1}>
       <div className="workspace-content">
       {taskDetails ?? <>
       <header className="hero">
@@ -446,7 +486,7 @@ export function App() {
           })}</div></>}
         </>}
       </section>
-      <details className="card history" onToggle={event => setHistoryOpen(event.currentTarget.open)}>
+      <details className="card history" open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}>
         <summary>История задач</summary>
         {historyOpen && renderHistory()}
       </details>
